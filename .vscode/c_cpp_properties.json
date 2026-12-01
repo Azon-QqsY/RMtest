@@ -1,0 +1,19 @@
+{
+  "configurations": [
+    {
+      "name": "ROS2 + OpenCV",
+      "compileCommands": "${workspaceFolder}/build/compile_commands.json",
+      "compilerPath": "/usr/bin/g++",
+      "intelliSenseMode": "linux-gcc-x64",
+      "cppStandard": "c++17",
+      "browse": {
+        "path": [
+          "${workspaceFolder}",
+          "/opt/ros/jazzy/include",
+          "${workspaceFolder}/install"
+        ]
+      }
+    }
+  ],
+  "version": 4
+}

@@ -1,0 +1,30 @@
+# colcon / CMake 构建产物（任意层级）
+build/
+install/
+log/
+
+# VS Code C++ 索引数据库（大文件，自动重建）
+.vscode/browse.vc.db
+.vscode/browse.vc.db.lock
+.vscode/*.vc.db*
+
+# IDE / 系统
+.idea/
+*.swp
+.DS_Store
+
+# 本地数据 / 调试产物
+*.bag
+*.db3
+data/
+debug_frames/
+logs/
+*.log
+
+# Python 缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Claude Code 本地配置
+.claude/

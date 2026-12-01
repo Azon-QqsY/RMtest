@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 3.8)
+project(rm_test)
+
+# 1. C++ 标准
+if(NOT CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 14)
+endif()
+
+# 2. 查找依赖：ament_cmake + ROS2 相关 + OpenCV
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(OpenCV REQUIRED)
+
+include_directories(${OpenCV_INCLUDE_DIRS})
+
+# 3. 可执行文件（名字保持唯一）
+add_executable(rm_test_image_node image_node.cpp)
+
+# 4. ROS2 依赖统一用 ament_target_dependencies 处理头文件+库
+ament_target_dependencies(rm_test_image_node rclcpp sensor_msgs cv_bridge)
+
+# 5. OpenCV 库单独链接
+target_link_libraries(rm_test_image_node ${OpenCV_LIBS})
+
+# 6. 安装：没有这段 ros2 run 会找不到节点
+install(TARGETS rm_test_image_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+# 7. ament_cmake 包必须以此结尾，且必须放在最后
+ament_package()
+
