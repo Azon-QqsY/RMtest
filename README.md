@@ -3,20 +3,22 @@
 2027 年机甲杯机器人对抗赛 · 中期考核 · 算法方向的 ROS 2 工程。
 当前完成：**第 2 题「调用相机并实时显示相机画面」（10 分）**，跑在社团的 `robomini_sim` 仿真上。
 
-![实时画面](docs/task2-screenshot.png)
+![实时画面](src/rm_test/2/docs/task2-screenshot.png)
 
 ## 仓库结构
 
 ```
 RMtest/
-├── src/rm_test/            # ROS 2 包（ament_cmake）
-│   ├── camera_display.cpp  # 第 2 题：订阅相机 + cv_bridge + 实时显示
-│   ├── image_node.cpp      # 环境检查节点（发一张合成图，不碰相机）
+├── src/rm_test/                 # ROS 2 包（ament_cmake）
+│   ├── 2/                       # 第 2 题的全部产出
+│   │   ├── camera_display.cpp   #   订阅相机 + cv_bridge + 实时显示
+│   │   ├── docs/                #   技术文档、首帧、窗口截图、演示视频、运行日志
+│   │   └── scripts/             #   start_task2.sh（起仿真 → 等话题 → 开窗口）
+│   ├── image_node.cpp           # 环境检查节点（发一张合成图，不碰相机）
 │   ├── CMakeLists.txt
 │   └── package.xml
-├── scripts/start_task2.sh  # 一键：起仿真 → 等话题 → 开窗口
-├── docs/                   # 技术文档、首帧、窗口截图、10 秒演示视频、运行日志
-└── robomini_sim/           # 仿真源码副本，带 COLCON_IGNORE，不参与 colcon 构建
+├── README.md
+└── robomini_sim/                # 仿真源码副本，带 COLCON_IGNORE，不参与 colcon 构建
 ```
 
 > 仓库根目录就是 colcon 工作空间，构建产物落在根下的 `build/`、`install/`、`log/`（已 gitignore）。
@@ -57,13 +59,13 @@ source install/setup.bash        # 新开终端也要 source 这一次
 **最快：一条命令**（自动按需重编、起仿真、等话题、开窗口；按 `q` / `Esc` 退出时把仿真一起收掉）
 
 ```bash
-./scripts/start_task2.sh
+./src/rm_test/2/scripts/start_task2.sh
 ```
 
 带参数照常传：
 
 ```bash
-./scripts/start_task2.sh --ros-args -p record_path:=/tmp/demo.mp4
+./src/rm_test/2/scripts/start_task2.sh --ros-args -p record_path:=/tmp/demo.mp4
 ```
 
 **手动：两个终端**
@@ -116,10 +118,10 @@ ros2 run rm_test camera_display_node
 
 ## 文档与素材
 
-- [docs/任务2-技术说明.md](docs/任务2-技术说明.md)：链路五段、QoS 与编码决策、实测数据、排错表
-- [docs/task2-first-frame.png](docs/task2-first-frame.png)：节点实际收到的第一帧（1280×720）
-- [docs/task2-demo.mp4](docs/task2-demo.mp4)：300 帧 / 10 秒演示视频
-- [docs/task2-run-log.txt](docs/task2-run-log.txt)：一次完整运行的终端输出
+- [docs/任务2-技术说明.md](src/rm_test/2/docs/任务2-技术说明.md)：链路五段、QoS 与编码决策、实测数据、排错表
+- [docs/task2-first-frame.png](src/rm_test/2/docs/task2-first-frame.png)：节点实际收到的第一帧（1280×720）
+- [docs/task2-demo.mp4](src/rm_test/2/docs/task2-demo.mp4)：300 帧 / 10 秒演示视频
+- [docs/task2-run-log.txt](src/rm_test/2/docs/task2-run-log.txt)：一次完整运行的终端输出
 
 ## 协作约定
 

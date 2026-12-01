@@ -31,7 +31,7 @@ install(TARGETS rm_test_image_node
 
 # ---- 中期考核算法第 2 题：订阅相机话题并实时显示（camera_display.cpp）----
 # 与上面的 env_check 节点同包、不同可执行文件：image_node.cpp 不动。
-add_executable(camera_display_node camera_display.cpp)
+add_executable(camera_display_node 2/camera_display.cpp)
 ament_target_dependencies(camera_display_node rclcpp sensor_msgs cv_bridge)
 target_link_libraries(camera_display_node ${OpenCV_LIBS})
 

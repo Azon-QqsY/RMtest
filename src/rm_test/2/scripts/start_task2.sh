@@ -18,7 +18,21 @@
 set -o pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WS_DIR="$(dirname "$HERE")"
+
+# 本脚本在 src/rm_test/2/scripts/ 下：往上找到仓库根（含 .git 或 src/rm_test 的那一层），
+# 仓库根就是 colcon 工作空间。
+find_ws_dir() {
+  local d="$HERE"
+  while [ "$d" != "/" ]; do
+    if [ -d "$d/.git" ] || { [ -d "$d/src/rm_test" ] && [ -f "$d/README.md" ]; }; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+    d="$(dirname "$d")"
+  done
+  return 1
+}
+WS_DIR="$(find_ws_dir)" || { printf '\033[1;31m[task2]\033[0m 找不到仓库根目录，用 WS_SETUP 手动指定\n' >&2; exit 1; }
 
 ROS_SETUP="${ROS_SETUP:-/opt/ros/jazzy/setup.bash}"
 # 仿真工作空间：优先用外部 clone 好的 ~/robomini_sim；
