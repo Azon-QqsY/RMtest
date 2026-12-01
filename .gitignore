@@ -3,6 +3,11 @@ build/
 install/
 log/
 
+# C++ 编译产物（源码树内遗留时忽略）
+*.o
+*.so
+compile_commands.json
+
 # VS Code C++ 索引数据库（大文件，自动重建）
 .vscode/browse.vc.db
 .vscode/browse.vc.db.lock
