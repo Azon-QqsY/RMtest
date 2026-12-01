@@ -1,0 +1,17 @@
+[INFO] [1795958198.037455993] [camera_display_node]: 订阅 /camera/image_raw，窗口「robomini camera」已打开；按 q 或 Esc 退出。
+[INFO] [1795958198.037631416] [camera_display_node]: 自检模式：收满 300 帧后自动退出。
+[INFO] [1795958198.237037205] [camera_display_node]: 首帧：1280x720  encoding=rgb8  step=3840  (ROS 2 侧) → 转换为 bgr8
+[INFO] [1795958199.066024735] [camera_display_node]: 显示中：27.2 fps（本秒 28 帧，累计 28 帧）
+[INFO] [1795958200.069313704] [camera_display_node]: 显示中：19.9 fps（本秒 20 帧，累计 48 帧）
+[INFO] [1795958201.083394691] [camera_display_node]: 显示中：22.7 fps（本秒 23 帧，累计 71 帧）
+[INFO] [1795958202.099831349] [camera_display_node]: 显示中：21.6 fps（本秒 22 帧，累计 93 帧）
+[INFO] [1795958203.102973135] [camera_display_node]: 显示中：25.9 fps（本秒 26 帧，累计 119 帧）
+[INFO] [1795958204.159855422] [camera_display_node]: 显示中：15.1 fps（本秒 16 帧，累计 135 帧）
+[INFO] [1795958205.208438837] [camera_display_node]: 显示中：22.9 fps（本秒 24 帧，累计 159 帧）
+[INFO] [1795958206.211183469] [camera_display_node]: 显示中：13.0 fps（本秒 13 帧，累计 172 帧）
+[INFO] [1795958207.261806584] [camera_display_node]: 显示中：18.1 fps（本秒 19 帧，累计 191 帧）
+[INFO] [1795958208.267264215] [camera_display_node]: 显示中：23.9 fps（本秒 24 帧，累计 215 帧）
+[INFO] [1795958209.303222183] [camera_display_node]: 显示中：15.4 fps（本秒 16 帧，累计 231 帧）
+[INFO] [1795958210.319257023] [camera_display_node]: 显示中：22.6 fps（本秒 23 帧，累计 254 帧）
+[INFO] [1795958211.330274524] [camera_display_node]: 显示中：24.7 fps（本秒 25 帧，累计 279 帧）
+[INFO] [1795958212.229328096] [camera_display_node]: 自检模式：已显示 300 帧，退出。
