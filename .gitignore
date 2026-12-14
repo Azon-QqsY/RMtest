@@ -33,3 +33,7 @@ __pycache__/
 
 # Claude Code 本地配置
 .claude/
+
+# 本地调试产物
+frame.png
+test1
