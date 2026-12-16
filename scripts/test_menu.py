@@ -68,7 +68,8 @@ class Menu:
     def __init__(self):
         self.env = load_env()
         self.sim_proc = None       # 只有本程序起的仿真才负责收
-        self.task_proc = None
+        self.task_proc = None      # 当前运行的 rune_vision（题 1/3/4）
+        self.cam_proc = None       # 常驻相机窗口（题 2），切题不关
         self.task = None
 
         self.root = tk.Tk()
@@ -77,7 +78,7 @@ class Menu:
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        title = tk.Label(self.root, text="点一道题开始（切换会替换当前节点）",
+        title = tk.Label(self.root, text="点一道题开始（相机窗口常驻，切换只换算法节点）",
                          font=("Sans", 10))
         title.pack(pady=(10, 6))
 
@@ -135,9 +136,19 @@ class Menu:
         self.task_proc = None
         self.task = None
         try:
-            self.status.config(text="已停止（仿真保留）")
+            self.status.config(text="已停止（相机和仿真保留）")
         except tk.TclError:
             pass
+
+    def ensure_camera(self):
+        """相机窗口常驻：没有就起一个，已经开着就不动。"""
+        if self.cam_proc is not None and self.cam_proc.poll() is None:
+            return
+        log = open("/tmp/camera_viewer.log", "w")
+        self.cam_proc = subprocess.Popen(
+            ["ros2", "run", "camera_viewer", "camera_viewer"],
+            env=self.env, stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)
 
     def stop_fire(self):
         # 切走之前把开火模式清掉，避免云台停在上一次的目标上
@@ -152,6 +163,7 @@ class Menu:
             pass
 
     def launch(self, n):
+        # 只替换算法节点（rune_vision），永远不动相机窗口
         prev = self.task
         self.stop_task()
         if prev in (1, 3, 4):
@@ -163,6 +175,13 @@ class Menu:
             if not self.start_sim():
                 self.status.config(text="仿真没起来，看 /tmp/robomini_sim.log")
                 return
+
+        self.ensure_camera()
+
+        if n == 2:
+            self.status.config(text=f"正在运行：{TASKS[2][0]}")
+            self.score.config(text="")
+            return
 
         log = open(f"/tmp/rmtest_task{n}.log", "w")
         self.task_proc = subprocess.Popen(
@@ -194,6 +213,19 @@ class Menu:
     # ---------------- 退出 ----------------
     def shutdown(self):
         self.stop_task()
+        if self.cam_proc is not None and self.cam_proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(self.cam_proc.pid), signal.SIGINT)
+            except ProcessLookupError:
+                pass
+            try:
+                self.cam_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(os.getpgid(self.cam_proc.pid), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.cam_proc = None
         if self.sim_alive():
             try:
                 os.killpg(os.getpgid(self.sim_proc.pid), signal.SIGINT)

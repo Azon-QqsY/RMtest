@@ -110,7 +110,8 @@ python3 scripts/test_menu.py
 
 四个按钮对应四道题：题 1 灯效识别（`track:=false fire:=false`，云台看轮毂中心，画出 PENDING/ACTIVE）、
 题 2 相机显示（`camera_viewer`）、题 3 位姿+转角（`fire:=false`，画面叠加 aim 角）、题 4 逐阶段击打。
-仿真只起一次，点别的题会切掉当前节点；桌面的「RMtest 检测」快捷方式跑的就是它。
+仿真只起一次，相机窗口常驻；切换题目只替换算法节点（rune_vision），相机窗口不会关。
+桌面的「RMtest 检测」快捷方式跑的就是它。
 
 `rune_vision` 的三个参数：
 
