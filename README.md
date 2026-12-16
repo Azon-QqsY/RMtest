@@ -102,6 +102,24 @@ ros2 run camera_viewer camera_viewer --ros-args -p use_gui:=false -p save_dir:=/
 ros2 launch camera_viewer camera_viewer.launch.py
 ```
 
+**题 1–4 的切换菜单**
+
+```bash
+python3 scripts/test_menu.py
+```
+
+四个按钮对应四道题：题 1 灯效识别（`track:=false fire:=false`，云台看轮毂中心，画出 PENDING/ACTIVE）、
+题 2 相机显示（`camera_viewer`）、题 3 位姿+转角（`fire:=false`，画面叠加 aim 角）、题 4 逐阶段击打。
+仿真只起一次，点别的题会切掉当前节点；桌面的「RMtest 检测」快捷方式跑的就是它。
+
+`rune_vision` 的三个参数：
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `track` | `true` | `false` = 不跟踪，云台固定看向轮毂中心（题 1） |
+| `fire` | `true` | `false` = 只瞄准不开火（题 3） |
+| `debug_window` | `false` | `true` = 弹出标注画面窗口 |
+
 **第 3、4 题：识别 + 位姿 + 转角 + 逐阶段击打**
 
 ```bash

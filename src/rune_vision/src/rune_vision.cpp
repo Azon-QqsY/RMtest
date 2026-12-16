@@ -57,6 +57,9 @@ private:
     rv::Aim last_aim_{};
     bool have_aim_{false};
     double last_pending_time_{-1.0};
+    bool track_{true};
+    bool fire_{true};
+    bool debug_window_{false};
     int last_hits_[4] = {-1, -1, -1, -1};
 
     struct GimbalState
@@ -252,8 +255,21 @@ private:
 
         computeAndPublishAim(msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9);
 
+        // 把算出来的瞄准角写进调试画面（第 3 题视频里要看得到）
+        {
+            const std::string line = cv::format("aim yaw=%+.2f pitch=%+.2f deg  omega=%+.2f  %s",
+                rv::rad2deg(last_aim_.yaw), rv::rad2deg(last_aim_.pitch), tracker_.omega(),
+                fire_ ? "fire" : "aim");
+            cv::putText(out, line, cv::Point(10, out.rows - 14), cv::FONT_HERSHEY_SIMPLEX,
+                        0.7, cv::Scalar(0, 255, 0), 2);
+        }
         cv_bridge::CvImage debug(msg->header, sensor_msgs::image_encodings::BGR8, out);
         debug_pub->publish(*debug.toImageMsg());
+        if (debug_window_)
+        {
+            cv::imshow("rune_vision", out);
+            cv::waitKey(1);
+        }
     }
 
     struct Intrinsics
@@ -360,6 +376,20 @@ private:
     {
         const double v = gimbal_.bullet_speed > 1.0 ? gimbal_.bullet_speed : 12.0;
 
+        // 第 1 题：不跟踪待激活靶，云台固定看向轮毂中心，让两种灯效都在画面里
+        if (!track_)
+        {
+            const rv::V3 hub{rv::RuneTracker::kHubX, -0.116, rv::RuneTracker::kHubZ};
+            last_aim_ = rv::solveAimIterative(hub, v, gimbal_.yaw, gimbal_.pitch);
+            have_aim_ = true;
+            robomini_interfaces::msg::VisionToGimbal cmd;
+            cmd.mode = 1;
+            cmd.yaw = last_aim_.yaw;
+            cmd.pitch = last_aim_.pitch;
+            gimbal_pub->publish(cmd);
+            return;
+        }
+
         const bool pending_seen = (pending_bars.size() == 4);
         bool tracked = false;
         if (pending_seen)
@@ -423,7 +453,7 @@ private:
             const double dpitch = last_aim_.pitch - gimbal_.pitch;
             const bool aligned = std::fabs(dyaw) < kFireAngle && std::fabs(dpitch) < kFireAngle;
             // 瞄准收敛了才允许开火：mode=2 = 控制云台且开火
-            cmd.mode = (locked && aligned) ? 2 : 1;
+            cmd.mode = (fire_ && locked && aligned) ? 2 : 1;
 
             RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
                 "omega=%+.2f rad/s  aim=(%.2f, %.2f) deg  err=(%.2f, %.2f) deg  %s",
