@@ -52,6 +52,8 @@ private:
     rclcpp::Publisher<robomini_interfaces::msg::VisionToGimbal>::SharedPtr gimbal_pub;
     rclcpp::Subscription<robomini_interfaces::msg::ScoreBoard>::SharedPtr score_sub_;
     rv::RuneTracker tracker_;
+    bool have_prev_pose_{false};
+    cv::Mat prev_rvec_, prev_tvec_;
     rv::Aim last_aim_{};
     bool have_aim_{false};
     double last_pending_time_{-1.0};
@@ -65,6 +67,114 @@ private:
     };
     GimbalState gimbal_;
     std::vector<cv::Point2f> pending_bars;   // 4 条灯条中心（按 group 排序顺序）
+
+    struct Bar { cv::Point2f c; float w{0}, h{0}, area{0}; };
+
+    // 按颜色阈值提取候选灯条并聚类；聚类半径随灯条宽度自适应
+    std::vector<std::vector<Bar>> detectGroups(const cv::Mat & hsv,
+                                               const std::vector<cv::Scalar> & lows,
+                                               const std::vector<cv::Scalar> & highs)
+    {
+        cv::Mat mask;
+        for (std::size_t i = 0; i < lows.size(); ++i)
+        {
+            cv::Mat m;
+            cv::inRange(hsv, lows[i], highs[i], m);
+            mask = mask.empty() ? m : (mask | m);
+        }
+        const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+        cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
+
+        std::vector<std::vector<cv::Point>> contours;
+        cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+        std::vector<Bar> bars;
+        for (const auto & c : contours)
+        {
+            const double area = cv::contourArea(c);
+            if (area < 12.0 || area > 1500.0) { continue; }
+            const cv::RotatedRect rr = cv::minAreaRect(c);
+            float w = rr.size.width, h = rr.size.height;
+            if (w < h) { std::swap(w, h); }
+            const double aspect = w / std::max(h, 1e-3F);
+            if (aspect < 1.3 || aspect > 8.5) { continue; }
+            bars.push_back({rr.center, w, h, static_cast<float>(area)});
+        }
+
+        std::vector<int> label(bars.size(), -1);
+        int cluster_count = 0;
+        for (std::size_t i = 0; i < bars.size(); ++i)
+        {
+            if (label[i] >= 0) { continue; }
+            label[i] = cluster_count;
+            std::vector<std::size_t> stack{i};
+            while (!stack.empty())
+            {
+                const std::size_t cur = stack.back();
+                stack.pop_back();
+                for (std::size_t j = 0; j < bars.size(); ++j)
+                {
+                    if (label[j] >= 0) { continue; }
+                    const double d = std::hypot(bars[cur].c.x - bars[j].c.x, bars[cur].c.y - bars[j].c.y);
+                    const double reach = std::max(70.0, 4.0 * std::max(bars[cur].w, bars[j].w));
+                    if (d <= reach) { label[j] = cluster_count; stack.push_back(j); }
+                }
+            }
+            ++cluster_count;
+        }
+
+        std::vector<std::vector<Bar>> groups(cluster_count);
+        for (std::size_t i = 0; i < bars.size(); ++i) { groups[label[i]].push_back(bars[i]); }
+        RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 3000, "候选灯条 %zu 条(原始轮廓%zu个)",
+                             bars.size(), contours.size());
+        return groups;
+    }
+
+    bool hasUsableGroup(const std::vector<std::vector<Bar>> & groups) const
+    {
+        for (const auto & g : groups) { if (g.size() >= 2) { return true; } }
+        return false;
+    }
+
+    // 按中心角排序（视觉 CCW），返回组中心
+    static void sortBars(std::vector<Bar> & group, cv::Point2f & center)
+    {
+        center = cv::Point2f(0, 0);
+        for (const auto & b : group) { center += b.c; }
+        center *= 1.0F / static_cast<float>(group.size());
+        std::sort(group.begin(), group.end(), [&center](const Bar & a, const Bar & b) {
+            return std::atan2(-(a.c.y - center.y), a.c.x - center.x) <
+                   std::atan2(-(b.c.y - center.y), b.c.x - center.x);
+        });
+    }
+
+    // 4 条灯条是否围成方块：四角间隔 ~90°、到中心距离一致
+    static bool isSquare(const std::vector<Bar> & g, const cv::Point2f & center)
+    {
+        if (g.size() != 4) { return false; }
+        float rmin = 1e9F, rmax = 0.0F;
+        std::vector<float> ang;
+        for (const auto & b : g)
+        {
+            const float dx = b.c.x - center.x, dy = b.c.y - center.y;
+            const float r = std::hypot(dx, dy);
+            rmin = std::min(rmin, r);
+            rmax = std::max(rmax, r);
+            float a = std::atan2(-dy, dx);
+            if (a < 0) { a += 2.0F * static_cast<float>(rv::kPi); }
+            ang.push_back(a);
+        }
+        if (rmin < 1e-3F || rmax > 1.35F * rmin) { return false; }
+        std::sort(ang.begin(), ang.end());
+        for (int i = 0; i < 4; ++i)
+        {
+            const float d = (i < 3) ? (ang[i + 1] - ang[i])
+                                    : (ang[0] + 2.0F * static_cast<float>(rv::kPi) - ang[3]);
+            if (d < 1.047F || d > 2.094F) { return false; }   // 60° ~ 120°
+        }
+        return true;
+    }
 
     void onImage(const sensor_msgs::msg::Image::ConstSharedPtr & msg)
     {
@@ -84,100 +194,47 @@ private:
         cv::Mat hsv;
         cv::cvtColor(cv_ptr->image, hsv, cv::COLOR_BGR2HSV);
 
-        cv::Mat mask;
-        cv::inRange(hsv, cv::Scalar(95, 100, 150), cv::Scalar(119, 255, 255), mask);
-
-        const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5,5));
-        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
-        cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
-
-        std::vector<std::vector<cv::Point>> contours;
-        cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-
-        struct Bar{cv::Point2f c; float w{0}, h{0}, area{0};};
-
-        std::vector<Bar> bars;
-        int kept = 0;
-        for (const auto & c : contours)
+        // 灯效颜色：蓝方 H∈[95,119]；红方 H∈[0,10]∪[170,179]。先试蓝，蓝方找不到再试红。
+        std::vector<std::vector<Bar>> groups =
+            detectGroups(hsv, {cv::Scalar(95, 100, 150)}, {cv::Scalar(119, 255, 255)});
+        if (!hasUsableGroup(groups))
         {
-            const double area = cv::contourArea(c);
-            if (area < 20.0 ||area > 600.0){continue;}
-
-            const cv::RotatedRect rr = cv::minAreaRect(c);
-            float w = rr.size.width;
-            float h = rr.size.height;
-            if (w < h){std::swap(w, h);}
-            const double aspect = w / std::max(h, 1e-3F);
-            if (aspect < 1.4 || aspect > 8.0){continue;}
-
-            ++kept;
-            bars.push_back({rr.center, w, h, static_cast<float>(area)});
-            RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500, "blob center=(%.1f,%.1f) size=%.1fx%.1f aspect=%.2f area=%.0f", rr.center.x, rr.center.y, w, h, aspect, area);
+            groups = detectGroups(hsv, {cv::Scalar(0, 100, 150), cv::Scalar(170, 100, 150)},
+                                  {cv::Scalar(10, 255, 255), cv::Scalar(179, 255, 255)});
         }
-
-        std::vector<int> label(bars.size(), -1);
-        int cluster_count = 0;
-        for (size_t i = 0; i < bars.size(); ++i)
-        {
-            if (label[i] >= 0){continue;}
-            label[i] = cluster_count;
-            std::vector<std::size_t> stack{i};
-            while (!stack.empty())
-            {
-                const std::size_t cur = stack.back();
-                stack.pop_back();
-                for (std::size_t j = 0; j < bars.size(); ++j)
-                {
-                    if (label[j] >= 0){continue;}
-                    const double d = std::hypot(bars[cur].c.x - bars[j].c.x, bars[cur].c.y - bars[j].c.y);
-                    if (d <= 70.0){label[j] = cluster_count; stack.push_back(j);}
-                }
-            }
-            ++cluster_count;
-        }
-
-        RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000, "候选灯条 %d 条(原始轮廓%zu个)", kept, contours.size());
 
         cv::Mat out = cv_ptr->image.clone();
-
         pending_bars.clear();
-        for (int k = 0;k<cluster_count;++k)
+        for (const auto & group : groups)
         {
+            if (group.size() < 2) { continue; }
+            cv::Point2f center;
+            std::vector<Bar> sorted = group;
+            sortBars(sorted, center);
 
-            std::vector<Bar> group;
-            for (size_t i = 0; i < bars.size(); ++i)
-            {
-                if (label[i] == k){group.push_back(bars[i]);}
-            }
-            if (group.size() < 2){continue;}
+            // 待激活 = 4 条灯条且真围成方块；已激活 = 2 条（tangential）
+            const bool pending = (sorted.size() == 4) && isSquare(sorted, center);
+            const bool active = (sorted.size() == 2);
+            if (!pending && !active) { continue; }
 
-            cv::Point2f center(0,0);
-            for (const auto & b : group){center += b.c;}
-            center *= 1.0F / static_cast<float>(group.size());
-            std::sort(group.begin(), group.end(), [&center](const Bar & a, const Bar & b){
-                return std::atan2(-(a.c.y - center.y), a.c.x - center.x) < std::atan2(-(b.c.y - center.y), b.c.x - center.x);
-            });
-
-            RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500, "plate %d: %zu 条灯条 @ (%.0f,%.0f) -> %s", k, group.size(), center.x, center.y, group.size() == 4 ? "PENDING" : "ACTIVE/其他");
-
-            const bool pending = (group.size() == 4);
             if (pending)
             {
                 pending_bars.clear();
-                for (const auto & b : group){pending_bars.push_back(b.c);}   // group 已按中心角排序
+                for (const auto & b : sorted) { pending_bars.push_back(b.c); }
             }
-            const cv::Scalar color = pending ? cv::Scalar(0,255,255) : cv::Scalar(160,160,160);
+
+            const cv::Scalar color = pending ? cv::Scalar(0, 255, 255) : cv::Scalar(160, 160, 160);
+            RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000, "plate: %zu 灯条 @ (%.0f,%.0f) -> %s",
+                                 sorted.size(), center.x, center.y, pending ? "PENDING" : "ACTIVE");
 
             float x0 = 1e9F, y0 = 1e9F, x1 = -1e9F, y1 = -1e9F;
-            for (const auto & b : group)
+            for (const auto & b : sorted)
             {
-                x0 = std::min(x0, b.c.x -  35.0F);
+                x0 = std::min(x0, b.c.x - 35.0F);
                 y0 = std::min(y0, b.c.y - 35.0F);
                 x1 = std::max(x1, b.c.x + 35.0F);
                 y1 = std::max(y1, b.c.y + 35.0F);
             }
-
-            // x0 = c.x - 35 在灯条靠近图像边缘时可能为负，x1 = c.x + 35 可能超出宽高,改成下面写法可使画框完整
             x0 = std::max(0.0F, std::min(x0, static_cast<float>(out.cols - 1)));
             y0 = std::max(0.0F, std::min(y0, static_cast<float>(out.rows - 1)));
             x1 = std::max(0.0F, std::min(x1, static_cast<float>(out.cols - 1)));
@@ -185,10 +242,11 @@ private:
 
             cv::rectangle(out, cv::Rect((int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0)), color, 2);
             cv::drawMarker(out, center, color, cv::MARKER_CROSS, 12, 1);
-            cv::putText(out, pending ? "PENDING-4" : ("ACTIVE" + std::to_string(group.size())), cv::Point((int)x0, (int)y0 - 6), cv::FONT_HERSHEY_SIMPLEX, 0.55, color, 1);
-            for (const auto & b : group)
+            cv::putText(out, pending ? "PENDING" : "ACTIVE", cv::Point((int)x0, (int)y0 - 6),
+                        cv::FONT_HERSHEY_SIMPLEX, 0.55, color, 1);
+            for (const auto & b : sorted)
             {
-                cv::circle(out, b.c, 3, cv::Scalar(0,255,0), -1);
+                cv::circle(out, b.c, 3, cv::Scalar(0, 255, 0), -1);
             }
         }
 
@@ -225,16 +283,65 @@ private:
 
     bool solvePnP(const std::vector<cv::Point2f> & bars_ccw, const Intrinsics & K, cv::Vec3d * tvec)
     {
-        if (bars_ccw.size() != 4 || !K.ok()){return false;}
+        if (bars_ccw.size() != 4 || !K.ok()) { return false; }
 
         const float a = 0.0475F;
         std::vector<cv::Point3f> obj{{a, 0, 0}, {0, a, 0}, {-a, 0, 0}, {0, -a, 0}};
+        const cv::Mat Kmat = (cv::Mat_<double>(3, 3) << K.fx, 0, K.cx, 0, K.fy, K.cy, 0, 0, 1);
 
-        const cv::Mat Kmat = (cv::Mat_<double>(3,3) << K.fx, 0, K.cx, 0, K.fy, K.cy, 0, 0, 1);
-        cv::Mat rvec, t;
-        if (!cv::solvePnP(obj, bars_ccw, Kmat, cv::Mat(), rvec, t, false, cv::SOLVEPNP_ITERATIVE)){return false;}
+        // 平面 4 点有镜像解：用 IPPE 把两个解都算出来，按重投影误差 + 与上一帧的连续性选
+        std::vector<cv::Mat> rvecs, tvecs;
+        const int n = cv::solvePnPGeneric(obj, bars_ccw, Kmat, cv::Mat(), rvecs, tvecs,
+                                          false, cv::SOLVEPNP_IPPE);
+        if (n <= 0)
+        {
+            cv::Mat rvec, t;
+            if (!cv::solvePnP(obj, bars_ccw, Kmat, cv::Mat(), rvec, t, false, cv::SOLVEPNP_ITERATIVE))
+            {
+                return false;
+            }
+            rvecs = {rvec};
+            tvecs = {t};
+        }
 
-        *tvec = cv::Vec3d(t.at<double>(0), t.at<double>(1), t.at<double>(2));
+        int best = -1;
+        double best_reproj = 1e18;
+        double best_tz = 0.0;
+        for (std::size_t i = 0; i < tvecs.size(); ++i)
+        {
+            const double z = tvecs[i].at<double>(2);
+            if (z <= 0.05) { continue; }
+            std::vector<cv::Point2f> proj;
+            cv::projectPoints(obj, rvecs[i], tvecs[i], Kmat, cv::Mat(), proj);
+            double reproj = 0.0;
+            for (std::size_t j = 0; j < proj.size(); ++j) { reproj += cv::norm(proj[j] - bars_ccw[j]); }
+            reproj /= static_cast<double>(proj.size());
+
+            // 两个解的重投影误差很接近时，选与上一帧平移更连续的那个
+            if (best >= 0 && std::fabs(reproj - best_reproj) < 1.0 && have_prev_pose_)
+            {
+                const double z_prev = prev_tvec_.at<double>(2);
+                if (std::fabs(z - z_prev) < std::fabs(best_tz - z_prev))
+                {
+                    best = static_cast<int>(i);
+                    best_reproj = reproj;
+                    best_tz = z;
+                }
+            }
+            else if (reproj < best_reproj)
+            {
+                best = static_cast<int>(i);
+                best_reproj = reproj;
+                best_tz = z;
+            }
+        }
+        if (best < 0) { return false; }
+
+        *tvec = cv::Vec3d(tvecs[best].at<double>(0), tvecs[best].at<double>(1),
+                          tvecs[best].at<double>(2));
+        prev_rvec_ = rvecs[best].clone();
+        prev_tvec_ = tvecs[best].clone();
+        have_prev_pose_ = true;
         return true;
     }
 
@@ -276,12 +383,15 @@ private:
             last_pending_time_ = stamp_sec;
         }
         // 找不到待激活靶时，把云台转回轮毂中心，让整轮靶都进视野再找
-        const bool searching = have_aim_ && !pending_seen &&
+        // 一开始或找不到待激活靶时，都把云台转向轮毂中心，让整轮靶进视野再找
+        // （首次启动时云台可能停在低处，最上面的靶会被画面切掉）
+        const bool searching = !pending_seen &&
                                (last_pending_time_ < 0.0 || stamp_sec - last_pending_time_ > 0.5);
         if (searching)
         {
             const rv::V3 hub{rv::RuneTracker::kHubX, -0.116, rv::RuneTracker::kHubZ};
             last_aim_ = rv::solveAimIterative(hub, v, gimbal_.yaw, gimbal_.pitch);
+            have_aim_ = true;
         }
 
         const bool locked = tracked && tracker_.ok();
