@@ -13,13 +13,16 @@ find_package(cv_bridge REQUIRED)
 
 find_package(OpenCV REQUIRED)
 
-add_executable(rune_vision src/rune_vision.cpp src/geometry.cpp)
+add_executable(rune_vision src/rune_vision.cpp src/geometry.cpp src/tracker.cpp)
 target_include_directories(rune_vision PRIVATE include ${OpenCV_INCLUDE_DIRS})
 
 find_package(robomini_interfaces REQUIRED)
 ament_target_dependencies(rune_vision rclcpp sensor_msgs cv_bridge robomini_interfaces)
 target_compile_features(rune_vision PRIVATE cxx_std_17)
 target_link_libraries(rune_vision ${OpenCV_LIBS})
+
+install(TARGETS rune_vision DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

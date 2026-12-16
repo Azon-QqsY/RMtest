@@ -5,14 +5,14 @@
 | 包 | 对应题目 | 说明 |
 | --- | --- | --- |
 | `src/camera_viewer` | 第 2 题「调用相机并实时显示」 | 订阅 `/camera/image_raw`，`cv_bridge` 转 `cv::Mat`，窗口显示；也可无头存图 |
-| `src/rune_vision` | 第 1、3 题 | 识别待激活/已激活靶、解算位姿与弹道，向 `/vision_to_gimbal` 发云台目标 |
+| `src/rune_vision` | 第 1、3、4 题 | 识别待激活/已激活靶、解算位姿与弹道，逐阶段击打能量机关 |
 
 ## 仓库结构
 
 ```
 RMtest/
 ├── src/camera_viewer/      # 第 2 题：调相机 + 实时显示
-├── src/rune_vision/        # 第 1、3 题：识别 + 位姿 + 弹道
+├── src/rune_vision/        # 第 1、3、4 题：识别 + 位姿 + 弹道 + 击打
 ├── robomini_sim/           # 仿真源码副本（COLCON_IGNORE，不参与 colcon 构建）
 └── README.md
 ```
@@ -90,7 +90,7 @@ ros2 run camera_viewer camera_viewer --ros-args -p use_gui:=false -p save_dir:=/
 ros2 launch camera_viewer camera_viewer.launch.py
 ```
 
-**第 3 题：识别 + 位姿 + 转角**
+**第 3、4 题：识别 + 位姿 + 转角 + 逐阶段击打**
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -99,8 +99,22 @@ source install/setup.bash
 ros2 run rune_vision rune_vision
 ```
 
-它会识别蓝色待激活靶（4 条亮灯条），`solvePnP` 解出世界坐标，按弹道算云台目标角并发布 `/vision_to_gimbal`
-（`mode=1`：只瞄准、不开火），调试画面在 `/rune_vision/debug_image`。
+它会识别蓝色待激活靶（4 条亮灯条），`solvePnP` 解出世界坐标，按弹道算云台目标角；
+瞄准收敛后自动开火（`mode=2`），逐阶段打完 fixed → random_fixed → small → big。
+调试画面在 `/rune_vision/debug_image`。
+
+第 4 题的实现要点：
+
+- **旋转提前量**：`tracker.cpp` 对连续几帧 PnP 世界坐标做最小二乘，拟合靶心绕轮毂轴的角速度 ω，
+  再按「到预测点的距离 / 弹速」迭代出飞行时间，把瞄准点往前推 `ω·t_fly`（小机关 ω≈1.05 rad/s，
+  大机关最高约 2 rad/s；不提前一个靶宽就会打空）；
+- **开火条件**：待激活靶可见、ω 拟合可信、瞄准误差 < 3.4° 才置 `mode=2`，否则 `mode=1` 只跟随；
+- **找不到靶时回中**：0.5 s 没看到 4 灯条就把云台转回轮毂中心，让整轮靶进视野再找；
+- **阶段进度**：订阅 `/score`，命中计数变化时打日志（fixed / random_fixed / small / big）。
+
+实测（本机，`control_mode=auto`）：开局约 17 s 内依次完成 fixed、random_fixed、small、big 四个阶段
+（每个阶段 5 发，5+5+5+5），日志里能看到 `命中计数: fixed=5 random_fixed=5 small=5 big=5`；之后按
+sim 的规则在 small/big 间循环。
 
 > 若 `ros2 run` 报 `No executable found`，说明该版本的 `src/rune_vision/CMakeLists.txt` 还没加
 > `install(TARGETS rune_vision DESTINATION lib/${PROJECT_NAME})`（`launch` 同理要

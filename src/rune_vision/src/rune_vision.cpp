@@ -7,6 +7,8 @@
 #include <robomini_interfaces/msg/vision_to_gimbal.hpp>
 #include <robomini_interfaces/msg/gimbal_to_vision.hpp>
 #include "rune_vision/geometry.hpp"
+#include "rune_vision/tracker.hpp"
+#include <robomini_interfaces/msg/score_board.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 
 
@@ -15,6 +17,11 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+
+namespace {
+constexpr double kLatency = 0.02;      // 一帧处理/发布延迟（s）
+constexpr double kFireAngle = 0.06;    // 允许开火的瞄准误差（rad，约 3.4°）
+}  // namespace
 
 class RuneVision : public rclcpp::Node
 {
@@ -31,6 +38,10 @@ public:
         gimbal_sub_ = create_subscription<robomini_interfaces::msg::GimbalToVision>(
             "/gimbal_to_vision", 10,
             [this](const robomini_interfaces::msg::GimbalToVision::SharedPtr msg) { onGimbal(msg); });
+        // 只用来打日志看阶段进度，不参与瞄准
+        score_sub_ = create_subscription<robomini_interfaces::msg::ScoreBoard>(
+            "/score", 10,
+            [this](const robomini_interfaces::msg::ScoreBoard::SharedPtr msg) { onScore(msg); });
     }
 
 private:
@@ -39,6 +50,12 @@ private:
     rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr debug_pub;
     rclcpp::Subscription<robomini_interfaces::msg::GimbalToVision>::SharedPtr gimbal_sub_;
     rclcpp::Publisher<robomini_interfaces::msg::VisionToGimbal>::SharedPtr gimbal_pub;
+    rclcpp::Subscription<robomini_interfaces::msg::ScoreBoard>::SharedPtr score_sub_;
+    rv::RuneTracker tracker_;
+    rv::Aim last_aim_{};
+    bool have_aim_{false};
+    double last_pending_time_{-1.0};
+    int last_hits_[4] = {-1, -1, -1, -1};
 
     struct GimbalState
     {
@@ -175,7 +192,7 @@ private:
             }
         }
 
-        computeAndPublishAim();
+        computeAndPublishAim(msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9);
 
         cv_bridge::CvImage debug(msg->header, sensor_msgs::image_encodings::BGR8, out);
         debug_pub->publish(*debug.toImageMsg());
@@ -231,39 +248,98 @@ private:
         gimbal_.q = {msg->q[0], msg->q[1], msg->q[2], msg->q[3]};   // 顺序 w,x,y,z
     }
 
-    // PnP -> 相机系 -> 世界系 -> 弹道解算 -> 发布云台指令
-    void computeAndPublishAim()
+    // PnP -> 相机系 -> 世界系 -> 角速度拟合 -> 提前量预测 -> 弹道解算 -> 发布云台指令
+    void computeAndPublishAim(double stamp_sec)
     {
-        if (pending_bars.size() != 4){return;}
-
-        const rv::V3 cam = rv::cameraPosition(gimbal_.yaw, gimbal_.pitch);
-
-        cv::Vec3d tvec;
-        if (!solvePnP(pending_bars, K, &tvec)){return;}
-
-        const rv::V3 p_world = rv::opticalToWorld({tvec[0], tvec[1], tvec[2]}, cam, gimbal_.q);
-
         const double v = gimbal_.bullet_speed > 1.0 ? gimbal_.bullet_speed : 12.0;
-        const rv::Aim aim = rv::solveAimIterative(p_world, v, gimbal_.yaw, gimbal_.pitch);
 
-        // 由当前朝向到目标所需的相对转角（仅用于显示/日志，不下发）
-        double dyaw = aim.yaw - gimbal_.yaw;
-        while (dyaw >  rv::kPi) dyaw -= 2.0 * rv::kPi;   // 归一化到 [-π, π]
-        while (dyaw < -rv::kPi) dyaw += 2.0 * rv::kPi;
-        const double dpitch = aim.pitch - gimbal_.pitch;
+        const bool pending_seen = (pending_bars.size() == 4);
+        bool tracked = false;
+        if (pending_seen)
+        {
+            const rv::V3 cam = rv::cameraPosition(gimbal_.yaw, gimbal_.pitch);
+            cv::Vec3d tvec;
+            if (solvePnP(pending_bars, K, &tvec))
+            {
+                const rv::V3 p_world = rv::opticalToWorld({tvec[0], tvec[1], tvec[2]}, cam, gimbal_.q);
+                tracker_.add(p_world, stamp_sec);
+                tracked = true;
+            }
+        }
+        if (!pending_seen && tracker_.have() && stamp_sec - tracker_.last_time() > 0.5)
+        {
+            tracker_.reset();
+        }
+
+        if (pending_seen)
+        {
+            last_pending_time_ = stamp_sec;
+        }
+        // 找不到待激活靶时，把云台转回轮毂中心，让整轮靶都进视野再找
+        const bool searching = have_aim_ && !pending_seen &&
+                               (last_pending_time_ < 0.0 || stamp_sec - last_pending_time_ > 0.5);
+        if (searching)
+        {
+            const rv::V3 hub{rv::RuneTracker::kHubX, -0.116, rv::RuneTracker::kHubZ};
+            last_aim_ = rv::solveAimIterative(hub, v, gimbal_.yaw, gimbal_.pitch);
+        }
+
+        const bool locked = tracked && tracker_.ok();
+        if (locked)
+        {
+            // 飞行时间取决于到预测点的距离，所以预测和弹道交替迭代几轮
+            rv::V3 p_pred = tracker_.predict(0.0);
+            double t_fly = 0.0;
+            for (int i = 0; i < 3; ++i)
+            {
+                const rv::Aim rough = rv::solveAimIterative(p_pred, v, gimbal_.yaw, gimbal_.pitch);
+                const rv::V3 muzzle = rv::muzzlePosition(rough.yaw, rough.pitch);
+                t_fly = std::hypot(std::hypot(p_pred.x - muzzle.x, p_pred.y - muzzle.y),
+                                   p_pred.z - muzzle.z) / v;
+                p_pred = tracker_.predict(t_fly + kLatency);
+            }
+            last_aim_ = rv::solveAimIterative(p_pred, v, gimbal_.yaw, gimbal_.pitch);
+            have_aim_ = true;
+        }
 
         robomini_interfaces::msg::VisionToGimbal cmd;
-        cmd.mode = 1;   // 控制云台，不开火
-        cmd.yaw = aim.yaw;    // 仍发绝对角（接口约定）
-        cmd.pitch = aim.pitch;
-        gimbal_pub->publish(cmd);
+        if (have_aim_)
+        {
+            cmd.yaw = last_aim_.yaw;
+            cmd.pitch = last_aim_.pitch;
+            double dyaw = last_aim_.yaw - gimbal_.yaw;
+            while (dyaw >  rv::kPi) dyaw -= 2.0 * rv::kPi;
+            while (dyaw < -rv::kPi) dyaw += 2.0 * rv::kPi;
+            const double dpitch = last_aim_.pitch - gimbal_.pitch;
+            const bool aligned = std::fabs(dyaw) < kFireAngle && std::fabs(dpitch) < kFireAngle;
+            // 瞄准收敛了才允许开火：mode=2 = 控制云台且开火
+            cmd.mode = (locked && aligned) ? 2 : 1;
 
-        RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
-            "world=(%.3f, %.3f, %.3f) abs yaw=%.2f pitch=%.2f | delta yaw=%.2f pitch=%.2f deg",
-            p_world.x, p_world.y, p_world.z, rv::rad2deg(aim.yaw), rv::rad2deg(aim.pitch),
-            rv::rad2deg(dyaw), rv::rad2deg(dpitch));
+            RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 500,
+                "omega=%+.2f rad/s  aim=(%.2f, %.2f) deg  err=(%.2f, %.2f) deg  %s",
+                tracker_.omega(), rv::rad2deg(last_aim_.yaw), rv::rad2deg(last_aim_.pitch),
+                rv::rad2deg(dyaw), rv::rad2deg(dpitch), cmd.mode == 2 ? "FIRE" : "aim");
+        }
+        else
+        {
+            cmd.mode = 0;
+        }
+        gimbal_pub->publish(cmd);
     }
 
+    void onScore(const robomini_interfaces::msg::ScoreBoard::SharedPtr msg)
+    {
+        bool changed = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (msg->mode_hits[i] != last_hits_[i]) { changed = true; }
+        }
+        if (!changed) { return; }
+        for (int i = 0; i < 4; ++i) { last_hits_[i] = msg->mode_hits[i]; }
+        RCLCPP_INFO(get_logger(), "命中计数: fixed=%d random_fixed=%d small=%d big=%d  total=%d",
+                    msg->mode_hits[0], msg->mode_hits[1], msg->mode_hits[2], msg->mode_hits[3],
+                    msg->total);
+    }
 };
 
 int main(int argc, char * argv[])
