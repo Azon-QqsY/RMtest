@@ -1,6 +1,5 @@
 {
     "ROS2.distro": "jazzy",
-    "cmake.sourceDirectory": "${workspaceFolder}/src/rm_test",
     "python.autoComplete.extraPaths": [
         "/opt/ros/jazzy/opt/gz_math_vendor/lib/python",
         "/opt/ros/jazzy/lib/python3.12/site-packages"
