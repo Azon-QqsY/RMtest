@@ -63,6 +63,18 @@ source robomini_sim/ros2_ws/install/setup.bash
 ros2 launch robomini_sim sim.launch.py
 ```
 
+**一键跑第 3/4 题（推荐）**
+
+```bash
+./scripts/start_task4.sh               # 起仿真 + 相机窗口 + rune_vision
+./scripts/start_task4.sh --no-camera   # 不开相机窗口，纯看日志
+./scripts/start_task4.sh --no-sim      # 复用已在跑的仿真
+```
+
+脚本会检查是否需要重新编译、按需起无头仿真、等 `/camera/image_raw` 就绪，再跑 `rune_vision`；
+按 `Ctrl+C` 退出时把这次起的仿真和相机窗口一起收掉。桌面快捷方式「机甲杯 第4题 击打」跑的就是它
+（`~/桌面/机甲杯-第4题击打.desktop`）。
+
 **第 2 题：看相机画面**
 
 ```bash
