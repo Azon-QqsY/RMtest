@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>RMtest 技术文档</title>
+<style>
+  body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+         font-size: 10.5pt; line-height: 1.5; color: #222; }
+  h1 { font-size: 16pt; margin: 0 0 4pt 0; }
+  .sub { color: #555; font-size: 10pt; margin-bottom: 14pt; }
+  h2 { font-size: 12.5pt; margin: 14pt 0 4pt 0; }
+  pre { font-family: "Consolas", "DejaVu Sans Mono", monospace; font-size: 9pt;
+        background: #f4f4f4; padding: 6pt 8pt; border: 1px solid #ddd; }
+  ul { margin: 4pt 0 4pt 18pt; }
+  li { margin-bottom: 2pt; }
+</style>
+</head>
+<body>
+
+<h1>RMtest 技术文档</h1>
+<p class="sub">2027 机甲杯中期考核算法方向。Ubuntu 24.04、ROS 2 Jazzy、Gazebo Harmonic（robomini_sim）。</p>
+
+<h2>运行环境</h2>
+<pre>source /opt/ros/jazzy/setup.bash
+source robomini_sim/ros2_ws/install/setup.bash
+colcon build
+source install/setup.bash
+ros2 launch robomini_sim sim.launch.py
+ros2 run rune_vision rune_vision</pre>
+<p>相机话题 <code>/camera/image_raw</code>（sensor_msgs/Image，rgb8，1280×720），内参 <code>/camera/camera_info</code>。
+云台接口 <code>/vision_to_gimbal</code>、<code>/gimbal_to_vision</code> 由 robomini_interfaces 定义。</p>
+
+<h2>第 1 题 灯效识别</h2>
+<p>输入图像转 HSV，蓝方取 H∈[95,119]、S≥100、V≥150；蓝方找不到灯组时改用红方阈值
+H∈[0,10]∪[170,179]。形态学处理后取外轮廓，按面积 12–1500 px²、长宽比 1.3–8.5 过滤，
+得到灯条中心。按中心距聚类（半径 max(70px, 4×灯条宽)）。组内 4 条且围成方形判为待激活，
+2 条判为已激活（仿真中待激活亮 4 条、已激活亮 2 条）。结果画在 <code>/rune_vision/debug_image</code>。</p>
+
+<h2>第 2 题 相机显示</h2>
+<p>camera_viewer 订阅 <code>/camera/image_raw</code>，用 cv_bridge 转 BGR 图像，imshow 加 waitKey(1) 逐帧刷新。
+无窗口时可用 use_gui:=false 按间隔存图。</p>
+
+<h2>第 3 题 位姿与转角</h2>
+<p>四个灯条中心在靶面上构成边长 0.0475 m 的正方形。用 solvePnPGeneric 配合 SOLVEPNP_IPPE
+解出两个平面解，按重投影误差和与上一帧的平移连续性选一个。位姿从相机系转到世界系：
+P = cam + R(q)·Rz(90°)·A·p，q 取自云台 IMU 四元数，A 是光学坐标系到仿真相机坐标系的轴变换。
+云台几何参数、枪口与相机偏移均按 launcher/model.sdf 填写。pitch 用二分法解弹道方程，
+yaw 由 atan2 求，结果写入日志并叠到调试画面。</p>
+
+<h2>第 4 题 逐阶段击打</h2>
+<ul>
+  <li>每帧把靶心世界坐标转成绕轮毂轴的极角，对最近 1 秒的数据做最小二乘，得到角速度 ω。
+      角度跳变超过 1 rad、半径跳变超过 5 cm 或断帧超过 0.35 s 时清空重来。</li>
+  <li>预测目标点时按飞行时间迭代：t = |p - muzzle| / v，p 按 ω(t+0.02) 旋转。</li>
+  <li>待激活靶可见、ω 样本够、瞄准误差小于 0.06 rad 时发 mode=2 开火，否则 mode=1 只跟随。</li>
+  <li>0.5 秒看不到待激活靶时云台转回轮毂中心重新搜索。</li>
+  <li>订阅 /score 打印各阶段命中数，仅用于日志。</li>
+</ul>
+<p>实测 control_mode=auto：fixed、random_fixed、small、big 各命中 5 次，约 17 秒打完，总分 900。</p>
+
+<h2>已知问题</h2>
+<ul>
+  <li>平面四点 PnP 存在镜像歧义，靠 IPPE 双解和帧间连续性选择，极端角度下仍可能跳变。</li>
+  <li>检测只按蓝色和红色灯的 HSV 阈值，光照变化时需要重新标定。</li>
+  <li>rune_vision 在 big 阶段长时间运行后，仿真相机帧率会明显下降（仿真侧渲染问题）。</li>
+  <li>当前只跑仿真，未接实车；接入实车必须保留人工急停。</li>
+</ul>
+
+</body>
+</html>
