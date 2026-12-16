@@ -162,7 +162,11 @@ sim 的规则在 small/big 间循环。
 | `No executable found` | 该包的 `install(TARGETS …)` 没写 |
 | 改了代码没生效 | 没重新 `colcon build` |
 | `rune_vision` 编不过 | 没 source 仿真的 `robomini_interfaces` |
-| 识别不到靶 | 只看蓝方灯效（HSV `H 95–119`）；`side:=red` 需另调阈值 |
+| 识别不到靶 | 看 `/rune_vision/debug_image`；蓝方阈值找不到时会自动换红方阈值 |
+
+## 文档
+
+完整技术说明（四题实现、实测数据、排错）：[docs/技术文档.md](docs/技术文档.md)
 
 ## 协作约定
 
