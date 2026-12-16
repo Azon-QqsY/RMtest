@@ -50,10 +50,16 @@ def load_env():
 
 
 def topic_ready(env, timeout=6):
+    """话题在列表里还不够：仿真被杀过以后残留的桥接节点也会挂出这个话题，但没数据。
+    所以再 echo 一帧确认真的在出图。"""
     try:
         res = subprocess.run(["ros2", "topic", "list"], env=env,
                              capture_output=True, text=True, timeout=timeout)
-        return CAMERA_TOPIC in res.stdout.split()
+        if CAMERA_TOPIC not in res.stdout.split():
+            return False
+        res = subprocess.run(["ros2", "topic", "echo", CAMERA_TOPIC, "--once", "--field", "width"],
+                             env=env, capture_output=True, text=True, timeout=timeout)
+        return res.returncode == 0 and res.stdout.strip() != ""
     except Exception:
         return False
 
